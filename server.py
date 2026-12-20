@@ -1,7 +1,11 @@
 import os
 from pathlib import Path
 from uuid import uuid4
+
 from mcp.server.fastmcp import FastMCP
+from starlette.staticfiles import StaticFiles
+from starlette.routing import Mount
+import uvicorn
 
 mcp = FastMCP(
     "Code Studio",
@@ -14,6 +18,10 @@ PASTA.mkdir(exist_ok=True)
 
 CHAVE = os.environ["STUDIO_KEY"]
 
+URL_BASE = os.environ.get(
+    "RENDER_EXTERNAL_URL", ""
+).rstrip("/")
+
 
 @mcp.tool()
 def status() -> str:
@@ -22,21 +30,41 @@ def status() -> str:
 
 @mcp.tool()
 def criar_jogo(html: str, chave: str) -> str:
-    """Salva um jogo de navegador em HTML."""
+    """Salva um jogo HTML e retorna o link público."""
+
     if chave != CHAVE:
         return "Acesso negado."
 
     if len(html) > 500_000:
         return "Arquivo muito grande."
 
-    pasta = PASTA / uuid4().hex
+    identificador = uuid4().hex
+    pasta = PASTA / identificador
     pasta.mkdir()
+
     (pasta / "index.html").write_text(
         html, encoding="utf-8"
     )
 
-    return f"Jogo salvo em {pasta.name}/index.html"
+    if not URL_BASE:
+        return f"Jogo salvo em {identificador}/index.html"
+
+    return f"{URL_BASE}/jogos/{identificador}/index.html"
+
+
+app = mcp.streamable_http_app()
+
+app.router.routes.append(
+    Mount(
+        "/jogos",
+        app=StaticFiles(directory=str(PASTA))
+    )
+)
 
 
 if __name__ == "__main__":
-    mcp.run(transport="streamable-http")
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "8000"))
+    )
